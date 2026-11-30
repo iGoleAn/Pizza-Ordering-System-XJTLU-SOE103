@@ -5,6 +5,9 @@
 #define SIZE_COUNT 4
 #define TOPPING_COUNT 4
 #define MENU_NAME_LENGTH 40
+#define MENU_MAX_SIZE 40
+#define MENU_MAX_PRICE 10000.0
+#define MENU_DATA_FILE "pizza_prices.txt"
 
 typedef struct {
     char crustNames[CRUST_COUNT][MENU_NAME_LENGTH];
@@ -17,15 +20,23 @@ typedef struct {
 
 void menu_init(PizzaMenu *menu);
 void menu_display(const PizzaMenu *menu);
-/* Index values are zero-based. Returns -1.0 for invalid selection. */
-double menu_calculate_price(const PizzaMenu *menu, int crustIndex, int sizeIndex, int toppingIndex);
-/* Returns 1 on success, 0 on invalid category/index/price. Category: 1 crust, 2 size, 3 topping. */
-int menu_set_price(PizzaMenu *menu, int category, int index, double newPrice);
-/* Optional persistent menu storage. Returns 1 on success, 0 on failure. */
+
+/* Function arguments use zero-based indices. Invalid selections cost -1. */
+double menu_calculate_price(const PizzaMenu *menu, int crust, int size, int topping);
+/* Categories are 1 = crust, 2 = size, 3 = topping. Item indices start at 0. */
+int menu_set_price(PizzaMenu *menu, int category, int index, double price);
+int menu_set_name(PizzaMenu *menu, int category, int index, const char *name);
+int menu_set_size(PizzaMenu *menu, int index, int inches);
+
 int menu_save(const PizzaMenu *menu, const char *filename);
 int menu_load(PizzaMenu *menu, const char *filename);
-/* Console helpers, call only after the main program checks user permissions. */
+/* Startup variant. A missing file leaves the default menu in use. */
+int menu_load_if_present(PizzaMenu *menu, const char *filename);
+
+/* Shows choices and returns zero-based indices if all three are selected. */
+int menu_choose_pizza(const PizzaMenu *menu, int *crust, int *size, int *topping);
 void menu_customer_interface(const PizzaMenu *menu);
-void menu_manager_interface(PizzaMenu *menu);
+/* Called from the manager menu. Returns 1 when the menu was edited. */
+int menu_manager_interface(PizzaMenu *menu);
 
 #endif

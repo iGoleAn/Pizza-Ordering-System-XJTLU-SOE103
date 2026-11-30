@@ -1,208 +1,285 @@
 #include "menu.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
+#include "../A/input.h"
+#include "../A/datafile.h"
 #include <ctype.h>
-
-/* Read a whole line and reject trailing characters. */
-static int read_line(char *buffer, size_t capacity)
-{
-    size_t length;
-    int ch;
-    if (fgets(buffer, (int)capacity, stdin) == NULL) return 0;
-    length = strlen(buffer);
-    if (length > 0 && buffer[length - 1] == '\n') {
-        buffer[length - 1] = '\0';
-    } else {
-        while ((ch = getchar()) != '\n' && ch != EOF) { }
-    }
-    return 1;
-}
-
-static int read_int(const char *prompt, int minimum, int maximum, int *result)
-{
-    char buffer[128];
-    char *end;
-    long value;
-    printf("%s", prompt);
-    if (!read_line(buffer, sizeof buffer)) return 0;
-    value = strtol(buffer, &end, 10);
-    if (end == buffer) return 0;
-    while (isspace((unsigned char)*end)) ++end;
-    if (*end != '\0' || value < minimum || value > maximum) return 0;
-    *result = (int)value;
-    return 1;
-}
-
-static int read_price(const char *prompt, double *result)
-{
-    char buffer[128];
-    char *end;
-    double value;
-    printf("%s", prompt);
-    if (!read_line(buffer, sizeof buffer)) return 0;
-    value = strtod(buffer, &end);
-    if (end == buffer) return 0;
-    while (isspace((unsigned char)*end)) ++end;
-    if (*end != '\0' || !isfinite(value) || value < 0.0 || value > 10000.0) return 0;
-    *result = value;
-    return 1;
-}
+#include <errno.h>
+#include <string.h>
 
 void menu_init(PizzaMenu *menu)
 {
-    static const char *crusts[CRUST_COUNT] = {"Thin and Crispy", "Hand Tossed"};
-    static const char *toppings[TOPPING_COUNT] = {"Supreme", "Hawaiian", "Margherita", "BBQ Chicken"};
-    static const int sizes[SIZE_COUNT] = {10, 12, 14, 16};
-    static const double crustPrices[CRUST_COUNT] = {0.0, 2.0};
-    static const double sizePrices[SIZE_COUNT] = {8.0, 10.0, 12.0, 14.0};
-    static const double toppingPrices[TOPPING_COUNT] = {4.0, 3.0, 2.0, 4.5};
-    int i;
-    if (menu == NULL) return;
-    memset(menu, 0, sizeof *menu);
-    for (i = 0; i < CRUST_COUNT; ++i) {
-        strcpy_s(menu->crustNames[i], MENU_NAME_LENGTH, crusts[i]);
-        menu->crustPrices[i] = crustPrices[i];
-    }
-    for (i = 0; i < SIZE_COUNT; ++i) {
-        menu->sizes[i] = sizes[i];
-        menu->sizePrices[i] = sizePrices[i];
-    }
-    for (i = 0; i < TOPPING_COUNT; ++i) {
-        strcpy_s(menu->toppingNames[i], MENU_NAME_LENGTH, toppings[i]);
-        menu->toppingPrices[i] = toppingPrices[i];
-    }
+    static const PizzaMenu defaults = {
+        {"Thin and Crispy", "Hand Tossed"},
+        {10, 12, 14, 16},
+        {"Supreme", "Hawaiian", "Margherita", "BBQ Chicken"},
+        {0.0, 2.0},
+        {8.0, 10.0, 12.0, 14.0},
+        {4.0, 3.0, 2.0, 4.5}
+    };
+
+    if (menu != NULL)
+        *menu = defaults;
 }
 
 void menu_display(const PizzaMenu *menu)
 {
     int i;
-    if (menu == NULL) return;
+
+    if (menu == NULL)
+        return;
     puts("\n========== PIZZA MENU ==========");
-    puts("Crust options (additional charge):");
-    for (i = 0; i < CRUST_COUNT; ++i)
-        printf("  %d. %-20s $%.2f\n", i + 1, menu->crustNames[i], menu->crustPrices[i]);
-    puts("Size options (base price):");
-    for (i = 0; i < SIZE_COUNT; ++i)
-        printf("  %d. %2d inch              $%.2f\n", i + 1, menu->sizes[i], menu->sizePrices[i]);
-    puts("Topping options (additional charge):");
-    for (i = 0; i < TOPPING_COUNT; ++i)
-        printf("  %d. %-20s $%.2f\n", i + 1, menu->toppingNames[i], menu->toppingPrices[i]);
-    puts("Price = crust charge + size base price + topping charge");
+    puts("Crust (charge per pizza):");
+    for (i = 0; i < CRUST_COUNT; i++)
+        printf("  %d. %-20s $%.2f\n", i + 1, menu->crustNames[i],
+               menu->crustPrices[i]);
+    puts("Size (base price per pizza):");
+    for (i = 0; i < SIZE_COUNT; i++)
+        printf("  %d. %2d inch              $%.2f\n", i + 1,
+               menu->sizes[i], menu->sizePrices[i]);
+    puts("Topping (charge per pizza):");
+    for (i = 0; i < TOPPING_COUNT; i++)
+        printf("  %d. %-20s $%.2f\n", i + 1, menu->toppingNames[i],
+               menu->toppingPrices[i]);
+    puts("Unit price = crust charge + size price + topping charge");
 }
 
-double menu_calculate_price(const PizzaMenu *menu, int crustIndex, int sizeIndex, int toppingIndex)
+double menu_calculate_price(const PizzaMenu *menu, int crust, int size, int topping)
 {
-    if (menu == NULL || crustIndex < 0 || crustIndex >= CRUST_COUNT ||
-        sizeIndex < 0 || sizeIndex >= SIZE_COUNT ||
-        toppingIndex < 0 || toppingIndex >= TOPPING_COUNT) return -1.0;
-    return menu->crustPrices[crustIndex] + menu->sizePrices[sizeIndex] + menu->toppingPrices[toppingIndex];
+    long total;
+
+    if (menu == NULL || crust < 0 || crust >= CRUST_COUNT ||
+        size < 0 || size >= SIZE_COUNT || topping < 0 || topping >= TOPPING_COUNT)
+        return -1.0;
+    total = moneyCents(menu->crustPrices[crust]) +
+            moneyCents(menu->sizePrices[size]) +
+            moneyCents(menu->toppingPrices[topping]);
+    return total / 100.0;
 }
 
-int menu_set_price(PizzaMenu *menu, int category, int index, double newPrice)
+static int itemCount(int category)
 {
-    if (menu == NULL || !isfinite(newPrice) || newPrice < 0.0 || newPrice > 10000.0) return 0;
     switch (category) {
-    case 1:
-        if (index < 0 || index >= CRUST_COUNT) return 0;
-        menu->crustPrices[index] = newPrice;
-        return 1;
-    case 2:
-        if (index < 0 || index >= SIZE_COUNT) return 0;
-        menu->sizePrices[index] = newPrice;
-        return 1;
-    case 3:
-        if (index < 0 || index >= TOPPING_COUNT) return 0;
-        menu->toppingPrices[index] = newPrice;
-        return 1;
-    default:
-        return 0;
+    case 1: return CRUST_COUNT;
+    case 2: return SIZE_COUNT;
+    case 3: return TOPPING_COUNT;
+    default: return 0;
     }
 }
 
-/* Text format avoids compiler-dependent binary struct layout. */
+int menu_set_price(PizzaMenu *menu, int category, int index, double price)
+{
+    if (menu == NULL || index < 0 || index >= itemCount(category) ||
+        !validMoney(price, 0.0, MENU_MAX_PRICE))
+        return 0;
+    price = moneyCents(price) / 100.0;
+    switch (category) {
+    case 1: menu->crustPrices[index] = price; break;
+    case 2: menu->sizePrices[index] = price; break;
+    case 3: menu->toppingPrices[index] = price; break;
+    }
+    return 1;
+}
+
+static int validName(const char *name)
+{
+    if (name == NULL || strlen(name) >= MENU_NAME_LENGTH ||
+        strpbrk(name, "|\r\n") != NULL)
+        return 0;
+    while (isspace((unsigned char)*name))
+        name++;
+    return *name != '\0';
+}
+
+int menu_set_name(PizzaMenu *menu, int category, int index, const char *name)
+{
+    char (*names)[MENU_NAME_LENGTH];
+    int i;
+
+    if (menu == NULL || (category != 1 && category != 3) ||
+        index < 0 || index >= itemCount(category) || !validName(name))
+        return 0;
+    names = category == 1 ? menu->crustNames : menu->toppingNames;
+    for (i = 0; i < itemCount(category); i++) {
+        if (i != index && strcmp(names[i], name) == 0)
+            return 0;
+    }
+    if (strcmp(names[index], name) != 0)
+        strcpy(names[index], name);
+    return 1;
+}
+
+int menu_set_size(PizzaMenu *menu, int index, int inches)
+{
+    int i;
+
+    if (menu == NULL || index < 0 || index >= SIZE_COUNT ||
+        inches < 1 || inches > MENU_MAX_SIZE)
+        return 0;
+    for (i = 0; i < SIZE_COUNT; i++) {
+        if (i != index && menu->sizes[i] == inches)
+            return 0;
+    }
+    menu->sizes[index] = inches;
+    return 1;
+}
+
 int menu_save(const PizzaMenu *menu, const char *filename)
 {
     FILE *file;
+    char pending[DATA_PATH_LENGTH];
     int i;
-    if (menu == NULL || filename == NULL) return 0;
-    if (fopen_s(&file, filename, "w") != 0) return 0;
-    if (fprintf(file, "PIZZA_MENU_V1\n") < 0) { fclose(file); return 0; }
-    for (i = 0; i < CRUST_COUNT; ++i)
-        if (fprintf(file, "%.2f\n", menu->crustPrices[i]) < 0) { fclose(file); return 0; }
-    for (i = 0; i < SIZE_COUNT; ++i)
-        if (fprintf(file, "%.2f\n", menu->sizePrices[i]) < 0) { fclose(file); return 0; }
-    for (i = 0; i < TOPPING_COUNT; ++i)
-        if (fprintf(file, "%.2f\n", menu->toppingPrices[i]) < 0) { fclose(file); return 0; }
-    return fclose(file) == 0;
+
+    if (menu == NULL || filename == NULL)
+        return 0;
+    file = beginDataSave(filename, pending);
+    if (file == NULL)
+        return 0;
+    fprintf(file, "PIZZA_MENU_V2\n");
+    for (i = 0; i < CRUST_COUNT; i++)
+        fprintf(file, "%s|%.2f\n", menu->crustNames[i], menu->crustPrices[i]);
+    for (i = 0; i < SIZE_COUNT; i++)
+        fprintf(file, "%d|%.2f\n", menu->sizes[i], menu->sizePrices[i]);
+    for (i = 0; i < TOPPING_COUNT; i++)
+        fprintf(file, "%s|%.2f\n", menu->toppingNames[i], menu->toppingPrices[i]);
+    return finishDataSave(file, filename, pending);
+}
+
+static int loadMenu(PizzaMenu *menu, const char *filename, int allowMissing)
+{
+    FILE *file;
+    PizzaMenu loaded;
+    char line[128];
+    char *fields[2];
+    char *priceText;
+    double price;
+    int legacy, category, index, inches, ok;
+
+    if (menu == NULL || filename == NULL)
+        return 0;
+    file = openDataFile(filename);
+    if (file == NULL)
+        return allowMissing && errno == ENOENT;
+    menu_init(&loaded);
+    ok = readTextLine(file, line, sizeof line) == 1;
+    legacy = ok && strcmp(line, "PIZZA_MENU_V1") == 0;
+    ok = ok && (legacy || strcmp(line, "PIZZA_MENU_V2") == 0);
+
+    for (category = 1; ok && category <= 3; category++) {
+        for (index = 0; ok && index < itemCount(category); index++) {
+            ok = readTextLine(file, line, sizeof line) == 1;
+            if (!legacy)
+                ok = ok && splitFields(line, fields, 2);
+            if (!ok)
+                break;
+
+            priceText = line;
+            if (!legacy) {
+                priceText = fields[1];
+                /* Check names and sizes against each other after loading. */
+                if (category == 2) {
+                    ok = parseInt(fields[0], 1, MENU_MAX_SIZE, &inches);
+                    if (ok)
+                        loaded.sizes[index] = inches;
+                } else {
+                    ok = validName(fields[0]);
+                    if (ok && category == 1)
+                        strcpy(loaded.crustNames[index], fields[0]);
+                    if (ok && category == 3)
+                        strcpy(loaded.toppingNames[index], fields[0]);
+                }
+            }
+            ok = ok && parseMoney(priceText, 0.0, MENU_MAX_PRICE, &price) &&
+                 menu_set_price(&loaded, category, index, price);
+        }
+    }
+    ok = ok && readTextLine(file, line, sizeof line) == -1 && feof(file) &&
+         !ferror(file);
+    if (fclose(file) != 0)
+        ok = 0;
+    for (index = 0; ok && index < CRUST_COUNT; index++)
+        ok = menu_set_name(&loaded, 1, index, loaded.crustNames[index]);
+    for (index = 0; ok && index < SIZE_COUNT; index++)
+        ok = menu_set_size(&loaded, index, loaded.sizes[index]);
+    for (index = 0; ok && index < TOPPING_COUNT; index++)
+        ok = menu_set_name(&loaded, 3, index, loaded.toppingNames[index]);
+    if (ok)
+        *menu = loaded;
+    return ok;
 }
 
 int menu_load(PizzaMenu *menu, const char *filename)
 {
-    FILE *file;
-    PizzaMenu temp;
-    char header[64], extra;
-    int i;
-    if (menu == NULL || filename == NULL) return 0;
-    if (fopen_s(&file, filename, "r") != 0) return 0;
-    if (fgets(header, sizeof header, file) == NULL || strcmp(header, "PIZZA_MENU_V1\n") != 0) {
-        fclose(file); return 0;
-    }
-    menu_init(&temp);
-    for (i = 0; i < CRUST_COUNT; ++i)
-        if (fscanf_s(file, "%lf", &temp.crustPrices[i]) != 1) { fclose(file); return 0; }
-    for (i = 0; i < SIZE_COUNT; ++i)
-        if (fscanf_s(file, "%lf", &temp.sizePrices[i]) != 1) { fclose(file); return 0; }
-    for (i = 0; i < TOPPING_COUNT; ++i)
-        if (fscanf_s(file, "%lf", &temp.toppingPrices[i]) != 1) { fclose(file); return 0; }
-    if (fscanf_s(file, " %c", &extra, 1) != EOF) { fclose(file); return 0; }
-    fclose(file);
-    for (i = 0; i < CRUST_COUNT; ++i)
-        if (!isfinite(temp.crustPrices[i]) || temp.crustPrices[i] < 0 || temp.crustPrices[i] > 10000) return 0;
-    for (i = 0; i < SIZE_COUNT; ++i)
-        if (!isfinite(temp.sizePrices[i]) || temp.sizePrices[i] < 0 || temp.sizePrices[i] > 10000) return 0;
-    for (i = 0; i < TOPPING_COUNT; ++i)
-        if (!isfinite(temp.toppingPrices[i]) || temp.toppingPrices[i] < 0 || temp.toppingPrices[i] > 10000) return 0;
-    *menu = temp;
+    return loadMenu(menu, filename, 0);
+}
+
+int menu_load_if_present(PizzaMenu *menu, const char *filename)
+{
+    return loadMenu(menu, filename, 1);
+}
+
+int menu_choose_pizza(const PizzaMenu *menu, int *crust, int *size, int *topping)
+{
+    menu_display(menu);
+    puts("Choose one crust, one size and one topping using the item numbers.");
+    puts("Enter 0 at any step to cancel.");
+    if (promptInt("Crust number: ", 0, CRUST_COUNT, crust) != 1 ||
+        *crust == 0 ||
+        promptInt("Size number: ", 0, SIZE_COUNT, size) != 1 ||
+        *size == 0 ||
+        promptInt("Topping number: ", 0, TOPPING_COUNT, topping) != 1 ||
+        *topping == 0)
+        return 0;
+    --*crust;
+    --*size;
+    --*topping;
     return 1;
 }
 
 void menu_customer_interface(const PizzaMenu *menu)
 {
     int crust, size, topping;
-    double price;
-    if (menu == NULL) return;
-    menu_display(menu);
-    if (!read_int("Choose crust (1-2): ", 1, CRUST_COUNT, &crust) ||
-        !read_int("Choose size (1-4): ", 1, SIZE_COUNT, &size) ||
-        !read_int("Choose topping (1-4): ", 1, TOPPING_COUNT, &topping)) {
-        puts("Invalid selection. Please try again.");
-        return;
+
+    puts("\nPrice preview: choose your pizza to see the price before ordering.");
+    if (menu_choose_pizza(menu, &crust, &size, &topping)) {
+        printf("Your selection: %s, %d inch, %s\n", menu->crustNames[crust],
+               menu->sizes[size], menu->toppingNames[topping]);
+        printf("Unit price: $%.2f\n", menu_calculate_price(menu, crust, size, topping));
+        puts("Preview only. Your balance is unchanged.");
     }
-    price = menu_calculate_price(menu, crust - 1, size - 1, topping - 1);
-    printf("\nYour pizza: %s, %d inch, %s\n", menu->crustNames[crust - 1],
-        menu->sizes[size - 1], menu->toppingNames[topping - 1]);
-    printf("Unit price: $%.2f\n", price);
-    puts("Preview only: no order has been placed or charged.");
 }
 
-void menu_manager_interface(PizzaMenu *menu)
+int menu_manager_interface(PizzaMenu *menu)
 {
-    int category, selection, maximum;
-    double newPrice;
-    if (menu == NULL) return;
+    int action, category, item, inches, changed;
+    double price;
+    char name[MENU_NAME_LENGTH];
+
     menu_display(menu);
-    puts("\nManager: edit price category");
-    puts("1. Crust  2. Size  3. Topping  0. Cancel");
-    if (!read_int("Category: ", 0, 3, &category)) { puts("Invalid category."); return; }
-    if (category == 0) return;
-    maximum = category == 1 ? CRUST_COUNT : category == 2 ? SIZE_COUNT : TOPPING_COUNT;
-    if (!read_int("Item number: ", 1, maximum, &selection) ||
-        !read_price("New price (0-10000): $", &newPrice)) {
-        puts("Invalid item or price.");
-        return;
+    puts("1. Edit a crust or topping name, or change a size");
+    puts("2. Change the price of a menu item\n0. Return");
+    puts("Changes apply to future orders. Completed orders keep their original prices.");
+    if (promptInt("Choice: ", 0, 2, &action) != 1 || action == 0)
+        return 0;
+    puts("1. Crust\n2. Size\n3. Topping\n0. Cancel");
+    if (promptInt("Category: ", 0, 3, &category) != 1 || category == 0 ||
+        promptInt("Item number from the menu (0 to cancel): ", 0, itemCount(category),
+                  &item) != 1 || item == 0)
+        return 0;
+
+    if (action == 2) {
+        puts("Enter a price in dollars, with up to two decimal places. Enter 0.00 for no charge.");
+        if (promptMoney("New price: $", 0.0, MENU_MAX_PRICE, &price) != 1)
+            return 0;
+        changed = menu_set_price(menu, category, item - 1, price);
+    } else if (category == 2) {
+        if (promptInt("New size in inches (1-40): ", 1, MENU_MAX_SIZE, &inches) != 1)
+            return 0;
+        changed = menu_set_size(menu, item - 1, inches);
+    } else {
+        if (promptLine("New name: ", name, sizeof name) != 1)
+            return 0;
+        changed = menu_set_name(menu, category, item - 1, name);
     }
-    if (menu_set_price(menu, category, selection - 1, newPrice))
-        puts("Price updated. Save the menu to keep this change after restart.");
+    if (!changed)
+        puts("No change made. Use a non-empty name or a size that is not already in the menu.");
+    return changed;
 }
