@@ -1,4 +1,4 @@
-# Module E3 — Algorithm Design
+# Module E — Algorithm Design
 
 **Course:** SOE103 C Programming and Software Engineering  
 **Project:** Pizza Ordering System  
